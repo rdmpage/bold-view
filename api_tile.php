@@ -351,7 +351,8 @@ if (1)
 
 	if (!$debug)
 	{
-		// header("Cache-control: max-age=3600");
+		// Points only change when we load a new BOLD release, so OK to cache for a day
+		header("Cache-Control: public, max-age=86400");
 	}
 
 	echo $xml;
