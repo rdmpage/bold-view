@@ -957,7 +957,7 @@ function display_map ($filter = "")
 	echo '<div id="map"></div>';
 	echo '</div>';
 
-	echo '<div class="side">
+	echo '<div class="side side-treemap">
 				<div id="treemap-path"></div>
 				<div id="treemap"></div>
 				<div id="maphits"></div>

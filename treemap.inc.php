@@ -1,5 +1,22 @@
 <!-- treemap to filter the large map by taxon -->
 <style>
+/* keep treemap fixed at top of column, only the list of hits scrolls */
+.side-treemap {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.side-treemap > * {
+	flex-shrink: 0;
+}
+
+.side-treemap > #maphits {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
 #treemap-path {
 	padding: 0.5em;
 	font-size: 0.8em;
