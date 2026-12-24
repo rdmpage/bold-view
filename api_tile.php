@@ -17,6 +17,7 @@ $zoom 	= 0;
 define ('TILE_SIZE', 256);
 define ('MARKER_SIZE', 12);
 define ('LIMIT', 10000);
+define ('BOLDMAP_ZOOM', 14); // zoom level of grid in boldmap table
 
 $debug = false;
 //$debug = true;
@@ -99,26 +100,99 @@ function xyz_to_bounding_box($x, $y, $zoom)
 }
 
 //----------------------------------------------------------------------------------------
-// Convert (lat,lon) pair to x,y coordinates within a tile 
-function lat_lon_to_xy($lon_lat, $tile_x, $tile_y, $zoom)
+// Get dots to draw on a tile as a list of (x, y, count), where x and y are pixels within
+// the tile. The database merges barcodes that are in the same 2 x 2 pixel cell. Returns 
+// null if there is a problem.
+function get_dots($x, $y, $zoom, $filters, $envelope)
 {
-	$xy = array();
+	global $db;
 	
-	$n = pow(2, $zoom);
+	$cells = TILE_SIZE / 2; // cells along each side of tile
+	$margin = MARKER_SIZE / 2; // in cells, include markers that overlap edge of tile
 	
-	$x_pos = ($lon_lat[0] + 180)/360 * $n;
-	$x = floor($x_pos);
-
-	$relative_x = round(TILE_SIZE * ($x_pos - $tile_x));
+	$result = false;
 	
-	$y_pos = (1 - log(tan($lon_lat[1] * M_PI / 180.0) + 1/cos($lon_lat[1] * M_PI / 180.0))/M_PI)/2 * $n;
-	$y = floor($y_pos);
+	// taxon to look up in summary table, '' is all taxa
+	$taxon = null;
+	if (count($filters) == 0)
+	{
+		$taxon = '';
+	}
+	else if (count($filters) == 1 && isset($filters['taxon']))
+	{
+		$taxon = $filters['taxon'];
+	}
 	
-	$relative_y = round(TILE_SIZE * ($y_pos - $tile_y));
-
-	$xy = array($relative_x , $relative_y);
+	// Few enough barcodes that we can go straight to boldvector
+	$is_small = $taxon !== null && preg_match('/^(s__|ss__|BOLD:)/', $taxon);
 	
-	return $xy;
+	if ($taxon !== null && !$is_small && $zoom >= 0 && $zoom <= BOLDMAP_ZOOM)
+	{
+		// See sql/create_boldmap.sql. If the table doesn't exist this query fails and
+		// we use boldvector instead.
+		$shift = BOLDMAP_ZOOM - $zoom;
+		
+		$result = @pg_query_params($db, "SELECT x >> $shift AS cx, y >> $shift AS cy, SUM(n) AS n 
+			FROM boldmap 
+			WHERE taxon = $1 AND x >= $2 AND x < $3 AND y >= $4 AND y < $5
+			GROUP BY 1, 2", 
+			array(
+				$taxon,
+				($x * $cells - $margin) << $shift,
+				(($x + 1) * $cells + $margin) << $shift,
+				($y * $cells - $margin) << $shift,
+				(($y + 1) * $cells + $margin) << $shift
+			));
+	}
+	
+	if (!$result)
+	{
+		// Only join boldmeta if we need it
+		$from = 'boldvector';
+		if ($taxon === null)
+		{
+			$from .= ' INNER JOIN boldmeta USING(processid)';
+		}
+		
+		$where = "ST_Intersects(boldvector.coord, ST_MakeEnvelope(" . join(',', $envelope) . "))";
+		
+		$filter_sql = filters_to_sql($filters);
+		if ($filter_sql != '')
+		{
+			$where .= ' AND ' . $filter_sql;
+		}
+		
+		// The limit stops large queries taking too long, but means we miss some points
+		$limit = $is_small ? '' : 'LIMIT ' . LIMIT;
+		
+		$n = pow(2, $zoom) * $cells; // cells along each side of the world
+		
+		$result = pg_query($db, "SELECT 
+			floor((ST_X(coord) + 180) / 360 * $n)::int AS cx,
+			floor((1 - ln(tan(radians(ST_Y(coord))) + 1 / cos(radians(ST_Y(coord)))) / pi()) / 2 * $n)::int AS cy,
+			COUNT(*) AS n
+			FROM (SELECT boldvector.coord FROM $from WHERE $where $limit) AS points
+			WHERE ST_Y(coord) BETWEEN -85.05 AND 85.05
+			GROUP BY 1, 2");
+	}
+	
+	if (!$result)
+	{
+		return null;
+	}
+	
+	$dots = array();
+	while ($row = pg_fetch_row($result))
+	{
+		// centre of cell
+		$dots[] = array(
+			($row[0] - $x * $cells) * 2 + 1, 
+			($row[1] - $y * $cells) * 2 + 1, 
+			(int)$row[2]
+			);
+	}
+	
+	return $dots;
 }
 
 //----------------------------------------------------------------------------------------
@@ -145,9 +219,6 @@ if (1)
 		$xml .= '<text x="10" y="15">' . $x . ' ' . $y . ' ' . $zoom . '</text>';		
 	}
 	 
-	$marker_shape = 'circle';
-	//$marker_shape = 'square';
-
 	$bounding_box = xyz_to_bounding_box($x, $y, $zoom);
 
 
@@ -175,170 +246,32 @@ if (1)
 	$values[] = $bounding_box->top_left->lat;
 	$values[] = 4326; 
 
-	/*
-	$sql = "SELECT ST_AsGeoJSON(coord) AS pt FROM boldvector 
-	WHERE ST_Intersects(coord,
-	  ST_MakeEnvelope(" . join(',', $values) . "))";
-	*/
-	  
-	//$sql .= " AND lineage LIKE 'k__Animalia;p__Chordata;c__Mammalia;o__Chiroptera;%'";
+	$dots = get_dots($x, $y, $zoom, $filters, $values);
 	
-	//$sql .= " AND lineage LIKE 'k__Animalia;p__Arthropoda;c__Insecta;o__Trichoptera;%'";
-	
-	/*
-	$sql = "SELECT ST_AsGeoJSON(boldvector.coord) AS pt 
-	FROM boldvector 
-	INNER JOIN boldmeta USING(processid)
-	WHERE ST_Intersects(boldvector.coord,
-	  ST_MakeEnvelope(" . join(',', $values) . "))";
-	  
-	$sql .= filters_to_sql($filters);
-	  
-	$sql .= " LIMIT " . LIMIT . ";";
-	*/
-	
-	
-	if (1)
+	if ($dots === null)
 	{
-		$sql = "SELECT ST_AsGeoJSON(boldvector.coord) AS pt 
-		FROM boldvector 
-		INNER JOIN boldmeta USING(processid)";
-		
-		$filter_sql = filters_to_sql($filters);
-		
-		if ($filter_sql == '')
-		{
-			$sql .= ' WHERE ';
-		}
-		else
-		{
-			$sql .= ' WHERE ' . $filter_sql . ' AND ';
-		}
-		$sql .= "ST_Intersects(boldvector.coord,
-		  ST_MakeEnvelope(" . join(',', $values) . "))";
-	}	
-	else
-	{
-		// SLOW...
-		$span = subtree_span(50);
-		
-		$sql = "SELECT ST_AsGeoJSON(boldvector.coord) AS pt 
-		FROM boldvector
-		INNER JOIN boldtaxonomy 
-		ON boldtaxonomy.external_id = boldvector.bin_uri
-		WHERE ST_Intersects(boldvector.coord,
-		  ST_MakeEnvelope(" . join(',', $values) . "))";
-		  
-		$sql .= " AND (boldtaxonomy.left BETWEEN " . $span[0] . " AND " . $span[1] . ") AND (boldtaxonomy.right BETWEEN " . $span[0] . " AND " . $span[1] . ")";
-	}
-	  
-	$sql .= " LIMIT " . LIMIT . ";";
-	
-
-	$result = pg_query($db, $sql);
-	
-	$xy_counts = array();
-
-	while ($row = pg_fetch_assoc($result)) {
-		//print_r($row);
-		
-		$obj = json_decode($row['pt']);
-		
-		//print_r($obj);
-		$xy = lat_lon_to_xy	($obj->coordinates, $x, $y, $zoom);
-		
-		$x_pos = $xy[0];
-		$y_pos = $xy[1];
-		
-		
-		if (!isset($xy_counts[$x_pos]))
-		{
-			$xy_counts[$x_pos] = array();
-		}
-		if (!isset($xy_counts[$x_pos][$y_pos]))
-		{
-			$xy_counts[$x_pos][$y_pos] = 0;
-		}
-		
-		$xy_counts[$x_pos][$y_pos]++;
-		
+		// don't let anyone cache an empty tile because the database had a problem
+		header('HTTP/1.1 500 Internal Server Error');
+		exit();
 	}
 	
-	// Draw
-	foreach ($xy_counts as $x_pos => $y_s)
+	// Draw, grouping dots by opacity so that styles aren't repeated for every dot
+	$groups = array();
+	foreach ($dots as $dot)
 	{
-		foreach ($y_s as $y_pos => $count)
-		{
-		
-			switch ($marker_shape)
-			{
-				case 'square':
-					$offset = MARKER_SIZE / 2;
-					$xml .= '<rect id="dot" x="' . ($x_pos - $offset) . '" y="' . ($y_pos - $offset) . '" width="' . MARKER_SIZE. '" height="' . MARKER_SIZE . '" style="stroke-width:1;"';			
-					break;
+		list($x_pos, $y_pos, $count) = $dot;
+		$level = min(3, strlen((string)$count) - 1); // order of magnitude
+		$groups[$level][] = '<circle cx="' . $x_pos . '" cy="' . $y_pos . '" r="' . (MARKER_SIZE / 2) . '"/>';
+	}
 	
-				case 'circle':
-				default:
-					$radius = MARKER_SIZE / 2;
-					$offset = 0;
-					$xml .= '<circle id="dot" cx="' . ($x_pos - $offset) . '" cy="' . ($y_pos - $offset) . '" r="' . $radius . '" style="stroke-width:1.0;"';
-					break;
-			}
+	ksort($groups); // so places with most barcodes are on top
 	
-			// styles
-		
-			if (1)
-			{
-				// Canadensys
-				$fill 		= 'rgb(208,104,85)';
-				//$stroke 	= 'rgb(38,38,38)';
-				$stroke 	= 'rgb(208,104,85)';
-				// $opacity	= '1.0';		
-				
-				$fill 		= 'rgb(0,0,255)';
-				//$fill		= '#408000';
-				//$stroke 	= 'rgb(38,38,38)';
-				$stroke 	= 'rgb(255,255,255)';
-				
-				
-				
-				$fill = '#333399'; 
-				$stroke = '#33CCFF';
-
-					
-				
-				switch (floor(log10($count)))
-				{
-					case 0:
-						$opacity = 0.4;
-						break;
-					case 1:
-						$opacity = 0.6;
-						break;
-					case 2:
-						$opacity = 0.8;
-						break;
-					case 3:
-					default:
-						$opacity = 0.9;
-						break;
-				}
-			}
+	$opacity = array(0.4, 0.6, 0.8, 0.9);
 	
-			if (0)
-			{
-				$fill 		= 'rgb(255,0,0)';
-				$stroke 	= 'none';
-				$opacity	= '0.5';				
-			}
-		
-			$xml .= ' fill="'. $fill . '"';
-			$xml .= ' stroke="'. $stroke . '"';
-			$xml .= ' fill-opacity="'. $opacity . '"';
-			$xml .= ' stroke-opacity="1.0"';
-		
-			$xml .= '/>';	
-		}
+	foreach ($groups as $level => $circles)
+	{
+		$xml .= '<g fill="#333399" stroke="#33CCFF" fill-opacity="' . $opacity[$level] . '">' 
+			. join('', $circles) . '</g>';
 	}
 
 	$xml .= '
