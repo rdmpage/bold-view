@@ -1412,6 +1412,94 @@ function get_taxon_from_taxid($taxid)
 }
 
 //----------------------------------------------------------------------------------------
+// One level of the taxonomy for the treemap: the path from the root to the taxon, and
+// the taxon's children. An id of 0 is the (virtual) root. Weight is the number of leaves
+// (mostly BINs) in the subtree.
+//
+// A big taxon can have tens of thousands of BINs attached directly to it, so if there are
+// named children we list those and just count the BINs.
+function get_taxon_treemap($taxid, $bin_limit = 500)
+{
+	global $db;
+	
+	$to_node = function ($row)
+	{
+		$node = new stdclass;
+		$node->id = $row['id'];
+		// Kingdoms lack a rank prefix in boldtaxonomy, but have one in lineage_arr,
+		// which is what the "taxon" filter is matched against
+		$node->name = preg_match('/^([a-z]+__|BOLD:)/', $row['name']) ? $row['name'] : 'k__' . $row['name'];
+		$node->weight = (int)$row['weight'];
+		return $node;
+	};
+	
+	$obj = new stdclass;
+	$obj->id = $taxid;
+	$obj->path = array();
+	$obj->children = array();
+	$obj->bins = 0; // number of BINs that are children but not listed
+	
+	if ($taxid == 0)
+	{
+		// Some kingdoms (e.g., Protista) have no row of their own, so include phyla whose 
+		// parent is missing, otherwise we could never reach them
+		$result = pg_query($db, "SELECT id, name, weight FROM boldtaxonomy t 
+			WHERE anc_id = 0 
+			OR (depth = 2 AND NOT EXISTS (SELECT 1 FROM boldtaxonomy p WHERE p.id = t.anc_id))
+			ORDER BY weight DESC, name");
+	}
+	else
+	{
+		$result = pg_query_params($db, 'WITH RECURSIVE path AS (
+			SELECT id, anc_id, name, weight, 0 AS step FROM boldtaxonomy WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.anc_id, t.name, t.weight, path.step + 1 
+			FROM boldtaxonomy t INNER JOIN path ON t.id = path.anc_id
+			WHERE path.step < 50
+			) SELECT id, name, weight FROM path ORDER BY step DESC', array($taxid));
+			
+		while ($result && $row = pg_fetch_assoc($result))
+		{
+			$obj->path[] = $to_node($row);
+		}
+		
+		if (count($obj->path) == 0)
+		{
+			return null;
+		}
+		
+		$result = pg_query_params($db, "SELECT id, name, weight FROM boldtaxonomy 
+			WHERE anc_id = $1 AND name !~ '^BOLD:' 
+			ORDER BY weight DESC, name", array($taxid));
+	}
+	
+	while ($result && $row = pg_fetch_assoc($result))
+	{
+		$obj->children[] = $to_node($row);
+	}
+	
+	if ($taxid != 0)
+	{
+		$result = pg_query_params($db, "SELECT COUNT(*) AS n FROM boldtaxonomy 
+			WHERE anc_id = $1 AND name ~ '^BOLD:'", array($taxid));
+		$obj->bins = $result ? (int)pg_fetch_result($result, 0, 0) : 0;
+		
+		if (count($obj->children) == 0 && $obj->bins > 0)
+		{
+			$result = pg_query_params($db, "SELECT id, name, weight FROM boldtaxonomy 
+				WHERE anc_id = $1 ORDER BY name LIMIT $2", array($taxid, $bin_limit));
+			while ($result && $row = pg_fetch_assoc($result))
+			{
+				$obj->children[] = $to_node($row);
+			}
+			$obj->bins -= count($obj->children);
+		}
+	}
+	
+	return $obj;
+}
+
+//----------------------------------------------------------------------------------------
 // Very crude taxon search, by defalt name should come with rank__ prefix
 function get_taxon_from_name($name, $rank = '')
 {

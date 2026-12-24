@@ -27,6 +27,10 @@ var drawnItems = null;
 
 var dataLayer = null;
 
+var mapFilter = '';		// filter currently applied to large map
+var lastSearch = null;	// last region the user searched
+var searchCount = 0;	// so we can ignore results from superseded searches
+
 // http://gis.stackexchange.com/a/116193
 // http://jsfiddle.net/GFarkas/qzdr2w73/4/
 var icon = new L.divIcon({className: 'mydivicon'});		
@@ -156,6 +160,8 @@ function create_large_map(id, controls = true, filter = '') {
 	map.setView(new L.LatLng(0, 0), 4);
 	map.addLayer(layer);	
 
+	mapFilter = filter;
+	
 	/* This is where we add custom tiles, e.g. with data points */
 	map_add_data_layer(filter);
 	
@@ -199,9 +205,14 @@ function create_large_map(id, controls = true, filter = '') {
 				layer = e.layer;
 	
 			drawnItems.addLayer(layer);
-			map_search(layer.toGeoJSON(), filter);
+			map_search(layer.toGeoJSON(), mapFilter);
 		
 		});						
+		map.on('draw:deleted', function (e) {
+			if (drawnItems.getLayers().length == 0) {
+				lastSearch = null;
+			}
+		});
 	}	
 
 }
@@ -209,15 +220,37 @@ function create_large_map(id, controls = true, filter = '') {
 function map_add_data_layer (filter) {
 	dataLayer = new L.TileLayer('api_tile.php?x={x}&y={y}&z={z}' 
 		//+ "&t=" + Date.now(), 
-		+ "&filter=" + filter,
+		+ "&filter=" + encodeURIComponent(filter),
 		{minZoom: 0, maxZoom: 14, attribution: 'BOLD'});
 
 	map.addLayer(dataLayer);	
 	return dataLayer;
 }
 
+// Change filter on large map, keeping the current view. If user has searched a region
+// then redo that search so that the hits match the points on the map.
+function map_set_filter(filter) {
+	mapFilter = filter;
+	map_remove_data_layer(dataLayer);
+	map_add_data_layer(filter);
+	
+	if (lastSearch) {
+		map_search(lastSearch, filter, false);
+	}
+}
+
 function map_remove_data_layer(layer) {
 	if (layer) {
+		// Leaflet 0.7 doesn't cancel tiles that are still loading when a layer is removed. 
+		// Browsers limit the number of connections to a server, so cancel them ourselves
+		// otherwise any new requests have to wait for tiles we no longer want.
+		for (var i in layer._tiles) {
+			var tile = layer._tiles[i];
+			if (!tile.complete) {
+				tile.onload = tile.onerror = null;
+				tile.src = L.Util.emptyImageUrl;
+			}
+		}
 		map.removeLayer(layer);
 		layer = null;
 	}
@@ -260,7 +293,10 @@ function map_fit_bounds(s) {
 	map.fitBounds(bounds);
 }
 
-function map_search(geo, filter = '') {
+function map_search(geo, filter = '', move = true) {
+
+	lastSearch = geo;
+	var thisSearch = ++searchCount;
 
 	// clear stuff
 	document.getElementById('maphits').innerHTML = "<?php echo get_text(['map', 'searching']); ?>";
@@ -280,8 +316,10 @@ function map_search(geo, filter = '') {
 		  }
 		}
 	
-	bounds = L.latLngBounds(L.latLng(miny,minx), L.latLng(maxy,maxx));
-	map.fitBounds(bounds);			
+	if (move) {
+		bounds = L.latLngBounds(L.latLng(miny,minx), L.latLng(maxy,maxx));
+		map.fitBounds(bounds);
+	}
 		
 	console.log(JSON.stringify(geo, null, 2));	
 		
@@ -294,6 +332,9 @@ function map_search(geo, filter = '') {
 	
 	fetch(url).then(
 		function(response){
+			if (thisSearch != searchCount) {
+				return;
+			}
 			if (response.status != 200) {
 				console.log("Looks like there was a problem. Status Code: " + response.status);
 				document.getElementById("maphits").innerHTML = "404";
@@ -301,6 +342,9 @@ function map_search(geo, filter = '') {
 			}
 					
 			response.json().then(function(data) {					
+				if (thisSearch != searchCount) {
+					return;
+				}
 				//var html = JSON.stringify(data);
 				
 				var html = '';

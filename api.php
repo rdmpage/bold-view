@@ -603,6 +603,30 @@ function display_taxon_from_id ($taxid, $callback = '')
 }
 
 //----------------------------------------------------------------------------------------
+// Get path to, and children of, a taxon so we can draw a treemap
+function display_taxon_treemap ($taxid, $callback = '')
+{
+	$doc = null;
+	
+	if (ctype_digit($taxid) && strlen($taxid) < 19)
+	{
+		$doc = get_taxon_treemap($taxid);
+	}
+	
+	if ($doc)
+	{
+		$doc->status = 200;
+	}
+	else
+	{
+		$doc = new stdclass;
+		$doc->status = 404;
+	}
+	
+	send_doc($doc, $callback);
+}
+
+//----------------------------------------------------------------------------------------
 // Get information on a taxon 
 function display_taxon_from_name ($name, $rank = '', $callback = '')
 {
@@ -956,6 +980,16 @@ function main()
 		{	
 			$taxid = $_GET['taxonid'];
 			display_taxon_from_id($taxid, $callback);
+			$handled = true;
+		}
+	}
+
+	// treemap=<taxon id>, use 0 for root
+	if (!$handled)
+	{	
+		if (isset($_GET['treemap']))
+		{	
+			display_taxon_treemap((string)$_GET['treemap'], $callback);
 			$handled = true;
 		}
 	}

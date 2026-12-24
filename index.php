@@ -950,17 +950,27 @@ function display_bin ($id, $limit = 100)
 function display_map ($filter = "")
 {
 	html_start();
+	
+	require_once (dirname(__FILE__) . '/treemap.inc.php');
 
 	echo '<div class="main_with_map">';
 	echo '<div id="map"></div>';
 	echo '</div>';
 
 	echo '<div class="side">
+				<div id="treemap-path"></div>
+				<div id="treemap"></div>
 				<div id="maphits"></div>
 			</div>';		
  		
 	echo '<script>
 			create_large_map("map", true, "' . $filter . '");';
+			
+	// if the filter includes a taxon then start the treemap there
+	$filters = parse_filter_url_parameter($filter);
+	$taxon = isset($filters['taxon']) ? get_taxon_from_name($filters['taxon']) : null;
+	
+	echo 'treemap_start(' . json_encode($taxon ? $taxon->id : '0') . ');';
 
 	if ($filter !== '')
 	{

@@ -4,6 +4,12 @@ zh:
   "true": "是的"
   "false": "否"
 
+  map:
+    searching: "搜索中..."
+    all_taxa: "所有类群"
+    more: "更多"
+    bins_only: "个 BIN 无下级分类"
+
   nav:
     api: API
     blast: DNA 搜索

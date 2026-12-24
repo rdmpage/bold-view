@@ -36,6 +36,9 @@ en:
     
   map:
     searching: "Searching..."
+    all_taxa: "All taxa"
+    more: "more"
+    bins_only: "BINs with no lower taxon"
      
   nav:
     api: API
