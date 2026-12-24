@@ -1336,10 +1336,14 @@ function display_recordset($id)
 			echo '<p>' . sprintf(get_text(['recordset', 'citations_lede']), count($works)) . '</p>';
 
 			// formatted references for works we have CSL-JSON for
-			echo format_citation_bibliography($works, 'apa');
+			$bibliography = format_citation_bibliography($works, 'apa');
+			echo $bibliography;
 
-			// bare identifier links for works without CSL yet
-			$without_csl = array_filter($works, function ($w) { return $w['csl'] === null; });
+			// bare identifier links for works without CSL yet, or for all works if we
+			// couldn't format them
+			$without_csl = array_filter($works, function ($w) use ($bibliography) { 
+				return $w['csl'] === null || $bibliography == ''; 
+			});
 			if (count($without_csl) > 0)
 			{
 				echo '<ul class="citations">';

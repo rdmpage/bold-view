@@ -1800,6 +1800,12 @@ function get_recordset_citation_works($id)
 	{
 		while ($row = pg_fetch_assoc($result))
 		{
+			// the same work can be listed more than once, e.g. with different URLs
+			if (isset($works[$row['pid']]))
+			{
+				continue;
+			}
+
 			$csl = null;
 			if (!empty($row['csl']))
 			{
@@ -1810,7 +1816,7 @@ function get_recordset_citation_works($id)
 				}
 			}
 
-			$works[] = array(
+			$works[$row['pid']] = array(
 				'pid'  => $row['pid'],
 				'csl'  => $csl,
 				'link' => citation_row_to_link($row),
@@ -1818,7 +1824,7 @@ function get_recordset_citation_works($id)
 		}
 	}
 
-	return $works;
+	return array_values($works);
 }
 
 //----------------------------------------------------------------------------------------
@@ -1832,7 +1838,14 @@ function format_citation_bibliography($works, $format = 'apa')
 	{
 		if ($work['csl'] !== null)
 		{
-			$items[] = $work['csl'];
+			$item = clone $work['csl'];
+			if (!isset($item->status))
+			{
+				// APA sorts works with the same authors and date by status, and
+				// citeproc assumes that every work has one
+				$item->status = '';
+			}
+			$items[] = $item;
 		}
 	}
 
@@ -1869,7 +1882,7 @@ function format_citation_bibliography($works, $format = 'apa')
 		$citeproc = new CiteProc(StyleSheet::loadStyleSheet($format), 'en-US', $markup);
 		return $citeproc->render($items, "bibliography");   // one call for the whole list
 	}
-	catch (\Exception $e)
+	catch (\Throwable $e)
 	{
 		return '';
 	}
