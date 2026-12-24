@@ -737,15 +737,39 @@ function get_collection($hits, $fields = array())
 
 
 //----------------------------------------------------------------------------------------
-// Get images for a list of hits
+// Get images for a list of hits. We get all the images in one query, as a query for each 
+// hit is slow if there is any distance between us and the database.
 function decorate_hits_with_images($hits)
 {	
-	foreach ($hits as &$hit)
+	global $db;
+	
+	if (count($hits) == 0)
 	{
-		$images = get_barcode_images($hit->processid);
-		if (count($images) > 0)
+		return $hits;
+	}
+	
+	$processids = array();
+	foreach ($hits as $hit)
+	{
+		$processids[] = '"' . addcslashes($hit->processid, '"\\') . '"';
+	}
+	
+	$sql = 'SELECT boldimage.processid, boldimage.url, boldimage.title, boldimage.sha1 FROM boldvector
+	INNER JOIN boldimage USING(processid)
+	WHERE processid = ANY($1::text[])';
+	$result = pg_query_params($db, $sql, array('{' . join(',', $processids) . '}'));
+	
+	$images = array();
+	while ($result && $row = pg_fetch_assoc($result))
+	{
+		$images[$row['processid']][] = image_add_src(pq_record_to_obj($row));
+	}
+	
+	foreach ($hits as $hit)
+	{
+		if (isset($images[$hit->processid]))
 		{
-			$hit->images = $images;
+			$hit->images = $images[$hit->processid];
 		}
 	}	
 	
