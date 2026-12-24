@@ -1833,12 +1833,24 @@ function get_recordset_citation_works($id)
 // degrades to '' rather than a fatal, so the caller can still show fallback links.
 function format_citation_bibliography($works, $format = 'apa')
 {
+	// Much of our CSL comes from Crossref, which has its own names for some types.
+	// CSL styles don't recognise these, so e.g. articles get formatted like chapters
+	$crossref_types = array(
+		'journal-article'		=> 'article-journal',
+		'book-chapter'			=> 'chapter',
+		'dissertation'			=> 'thesis',
+	);
+
 	$items = array();
 	foreach ($works as $work)
 	{
 		if ($work['csl'] !== null)
 		{
 			$item = clone $work['csl'];
+			if (isset($item->type) && is_string($item->type) && isset($crossref_types[$item->type]))
+			{
+				$item->type = $crossref_types[$item->type];
+			}
 			if (!isset($item->status))
 			{
 				// APA sorts works with the same authors and date by status, and
